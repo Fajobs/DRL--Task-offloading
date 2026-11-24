@@ -26,7 +26,7 @@ Both notebooks share the same network and latency model.
 | Devices N / edge nodes M | 50 / 5 |
 | Area | 600 m × 600 m; ENs at fixed positions, devices placed uniformly at random (seed 42) |
 | Association | Replication: each device attaches to its nearest EN. Extension: decided by load-aware association (design decision 1b). L_m = number of devices on EN m |
-| Bandwidth per device | 1 MHz |
+| Bandwidth B | 1 MHz per channel. Each EN has N_c = 10 channels (10 MHz in total), shared out by OFDMA so that each device transmits on one channel (paper Table I) |
 | Nominal transmit power | 23 dBm |
 | Noise power | −70 dBm |
 | Path loss | 35 + 25·log₁₀(d) dB |

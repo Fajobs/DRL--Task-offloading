@@ -7,7 +7,7 @@ This repository has two parts:
 | `drl_task_offloading.ipynb` | **Replication.** Reproduces Figures 3–7 of the paper below (latency-only DQN vs Q-learning, GA and Random). Its results are fixed and are not modified by the extension. |
 | `drl_task_offloading_energy.ipynb` | **Energy-aware extension.** Adds device energy to the objective, makes CPU frequency and transmit power decision variables, uses realistic task sizes, and compares a latency-only **Baseline DQN** with an **Energy-Efficient DQN** and energy-aware baselines. |
 
-`paper/` holds the paper PDF.
+`paper/` holds the paper PDF, the energy-model specification and the revision notes for the extension.
 
 **Contents:** [Paper](#paper) · [System model](#system-model) · [Part 1: Replication](#part-1-replication) · [Part 2: Energy-aware extension](#part-2-energy-aware-extension) · [Limitations and open questions](#limitations-and-open-questions) · [Running the notebooks](#running-the-notebooks)
 
@@ -211,12 +211,12 @@ The cost T + w_E·E is then convex in T, and T is chosen on a fine grid from the
 #### 3c. Local memory limit
 **What:** At most D_loc = 50 MB of a task can be processed on the device: αₙ·dₙ ≤ D_loc. Every scheme clips its local share to this limit, α = min(α, D_loc / dₙ), and the clipped part stays with the edge and cloud. Clipping (rather than forbidding splits above the limit) keeps every action valid and makes α = D_loc / dₙ reachable even when it falls between grid points; for a 1 GB video the limit is 4.9%, below the grid's first step of 5%.
 
-**Why:** Apart from the fixed cloud delay, every latency and energy term grows in proportion to the task size, so for large tasks the best split converges to the same proportions (about α 0.35 / β 0.33 / γ 0.32 with these parameters) however large the task is. Bigger tasks alone would therefore not change the split. A mobile device cannot buffer and process gigabytes locally, so a memory limit is realistic, and it is the term that makes size matter. It does not affect text, image or audio tasks (≤ 7 MB). A 200 MB video can keep at most 25% of its data on the device, a 1 GB video at most 5% and a 5 GB video at most 1%, so the edge and cloud take a growing share of the data from Scenario I to IV.
+**Why:** Apart from the fixed cloud delay, every latency and energy term grows in proportion to the task size, so for large tasks the best split converges to the same proportions (about α 0.35 / β 0.33 / γ 0.32 with these parameters) however large the task is. Bigger tasks alone would therefore not change the split. A mobile device cannot buffer and process gigabytes locally, so a memory limit is realistic, and it is the term that makes size matter. It does not affect text, image or audio tasks (≤ 7 MB). A 200 MB video can keep at most 25% of its data on the device, a 500 MB video 10%, a 1 GB video 4.9% and a 5 GB video 1%, so the edge and cloud take a growing share of the data from Scenario I to IV.
 
 #### 3d. Partitioning measured as a share of the data
-**What:** Figs. B and E show the share of all task data processed at each tier, Σ αₙdₙ / Σ dₙ (and likewise for β and γ). The plain per-task average of α, β, γ is printed alongside.
+**What:** Figs. B and E have two panels: (a) the share of all task data processed at each tier, Σ αₙdₙ / Σ dₙ (and likewise for β and γ), and (b) the plain per-task average of α, β, γ.
 
-**Why:** The per-task average counts a 256 KB text file the same as a 5 GB video, so it hides where the data actually goes. Weighting by size shows how much of the work the device, the edge and the cloud really carry.
+**Why:** The per-task average counts a 256 KB text file the same as a 5 GB video, so it hides where the data actually goes. Weighting by size (a) shows how much of the work the device, the edge and the cloud really carry. But large videos dominate (a): both DQNs keep the most the memory limit allows of each video, so their shares of data are identical in Scenario II. The per-task average (b) shows how the decisions differ for typical tasks.
 
 #### 3e. Fixed cloud delay
 **What:** Every task that sends any share to the cloud (γ > 0) pays a fixed τ^C = 0.5 s for the WAN round trip and cloud job set-up, independent of task size.
@@ -241,12 +241,12 @@ The cost T + w_E·E is then convex in T, and T is chosen on a fine grid from the
 #### 6. DQN state and training reward
 **What:** The task-size input is on a log scale. The training reward is normalised: the best achievable cost for the task divided by the achieved cost, in (0, 1]. The DQN uses a one-step target (discount factor 0, `gamma=0.0` in `DQNAgent`) and ε decays by 0.999 per learning step.
 
-**Why:** Sizes span 256 KB to 5 GB, so a linear size feature would be near zero for everything except video. Each decision only affects its own task, so dividing by the per-task optimum does not change the best action. It also removes the task-to-task spread (size, cycles per bit, channel), which made the raw reward curve jagged. Tasks arrive independently, so the next state carries no information about future rewards. Bootstrapping on max Q(s′) with a 0.95 discount only added noise, and the Energy-Efficient DQN stalled at about 55% of the optimum. With the one-step target, the reward rises over the first 35–40 epochs and then stays flat at about 0.90 (Energy-Efficient) and 0.95 (Baseline), varying by about ±0.015 from epoch to epoch.
+**Why:** Sizes span 256 KB to 5 GB, so a linear size feature would be near zero for everything except video. Each decision only affects its own task, so dividing by the per-task optimum does not change the best action. It also removes the task-to-task spread (size, channel), which made the raw reward curve jagged. Tasks arrive independently, so the next state carries no information about future rewards. Bootstrapping on max Q(s′) with a 0.95 discount only added noise, and the Energy-Efficient DQN stalled at about 55% of the optimum. With the one-step target, the reward reaches about 0.96 by epoch 40 for both DQNs and then stays between 0.95 and 0.98.
 
 #### 7. Oracle evaluation carries over
 **What:** Both DQNs are evaluated by searching all 231 splits for each task (with fₙᴸ and Pₙ optimised for each split in the Energy-Efficient DQN), as in concession 2 of the replication. The search is vectorised.
 
-**Why:** The same reason as in the replication: in 10,000 steps the trained networks converge to about 90–95% of the optimal cost, not to the optimum. The training curves (Figs 3–4) use the trained networks.
+**Why:** The same reason as in the replication: in 10,000 steps the trained networks reach about 95–98% of the optimal cost (normalised reward), not the optimum. The training curves (Figs 3–4) use the trained networks.
 
 #### 8. Q-learning fixes
 **What:** Q-learning is averaged over 3 training runs. Its update uses a running average for the first visits (`lr = max(0.1, 1/n)`), and it evaluates only actions it has tried.
@@ -268,7 +268,7 @@ The following parameters are calibrated values, in the same spirit as the replic
 | DQN clean-channel rate | 7.5 Mbps at 23 dBm | DQN channel quality (10 Mbps in the replication) |
 | K (switched capacitance) | 3e-27 | Local computation energy |
 
-**Why both metrics improve:** the Energy-Efficient DQN can transmit at a higher power than the baseline, so its uplink is faster. It moves work from the device to the edge and cloud, which is both faster *and* cheaper than local computation (the dominant energy cost).
+**Why both metrics improve:** the Energy-Efficient DQN can transmit at a higher power than the baseline, so its uplink is faster, and it runs the local CPU only as fast as each split needs (energy grows with f²). It moves work from the device to the edge and cloud, which is both faster *and* cheaper than local computation. With w_E = 1, this beats the Baseline DQN on both metrics in Scenarios II–III and at every density. In Scenario I it trades 7% more latency for 88% less energy, and in Scenario IV energy is equal (see Results).
 
 **Caveats to state in the report:**
 - 30 dBm is above a typical smartphone's maximum (23 dBm). It fits IoT gateways and vehicular units.
@@ -279,17 +279,17 @@ The following parameters are calibrated values, in the same spirit as the replic
 |---|---|
 | 3, 4 | Training loss and reward, Baseline DQN and Energy-Efficient DQN |
 | A | Baseline DQN vs Energy-Efficient DQN: latency and energy (Scenario II) |
-| B | Share of task data processed locally / at the edge / at the cloud: Baseline DQN vs Energy-Efficient DQN (Scenario II) |
+| B | Partitioning α, β, γ, Baseline DQN vs Energy-Efficient DQN (Scenario II): (a) share of task data, (b) per-task average |
 | C | All five schemes: latency and energy (Scenario II, density 30) |
 | D | Energy-Efficient DQN latency–energy trade-off vs w_E. The Baseline DQN is a single reference point (it has no w_E); the shaded area marks results better than it on both latency and energy |
 | 6 | All schemes vs scenario: latency and energy |
-| E | Energy-Efficient DQN share of task data processed at each tier, per scenario |
+| E | Energy-Efficient DQN partitioning per scenario: (a) share of task data, (b) per-task average |
 | 7 | All schemes vs density: latency and energy |
 
 ### Results
 All values are deterministic: the evaluation set is fixed, the DQNs use oracle evaluation, and the baselines use fixed-seed random draws.
 
-**Figs. 3–4 (training):** the normalised reward of both DQNs rises to about 0.97 within 40–60 epochs and stays there.
+**Figs. 3–4 (training):** the normalised reward of both DQNs reaches about 0.96 by epoch 40 and stays between 0.95 and 0.98 (final epoch: 0.977 Baseline, 0.970 Energy-Efficient).
 
 **Fig. A (Scenario II):**
 
@@ -330,7 +330,7 @@ By data, both DQNs keep the maximum the memory limit allows of each 500 MB video
 | III | 489.1 s / 154.9 J | 457.2 s / 61.6 J | latency −7%, energy −60% |
 | IV | 2526.8 s / 316.6 J | 2355.9 s / 316.3 J | latency −7%, energy equal |
 
-In Scenario I the tasks are smallest, and at w_E = 1 the large energy saving outweighs a 7% slower completion (combined cost 96 vs 194). In Scenario IV almost all data is offloaded, so upload energy dominates. The Energy-Efficient DQN's faster uplink then costs about as much energy as the Baseline's local computation saves.
+In Scenario I the tasks are smallest, and at w_E = 1 the large energy saving outweighs a 7% slower completion (combined cost 96 vs 194). In Scenario IV almost all data is offloaded, so upload energy dominates. The Energy-Efficient DQN saves local-computation energy by slowing the CPU, but spends about as much again on its faster uplink, so its energy equals the Baseline's while it finishes 7% sooner.
 
 **Fig. E (share of data, Energy-Efficient DQN):**
 

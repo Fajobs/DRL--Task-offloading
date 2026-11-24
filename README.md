@@ -25,7 +25,7 @@ Both notebooks share the same network and latency model.
 |---|---|
 | Devices N / edge nodes M | 50 / 5 |
 | Area | 600 m × 600 m; ENs at fixed positions, devices placed uniformly at random (seed 42) |
-| Association | Each device attaches to its nearest EN; L_m = number of devices on EN m |
+| Association | Replication: each device attaches to its nearest EN. Extension: decided by load-aware association (design decision 1b). L_m = number of devices on EN m |
 | Bandwidth per device | 1 MHz |
 | Nominal transmit power | 23 dBm |
 | Noise power | −70 dBm |
@@ -35,7 +35,7 @@ Both notebooks share the same network and latency model.
 | EN CPU c^E | 20 GHz, shared by the L_m devices on that EN |
 | Cloud CPU C^C | 100 GHz |
 | EN–cloud wired link c | 1 Gbps |
-| Cycles per bit φ | Uniform 100–500 per task (the extension uses a range per task type; see design decision 3b) |
+| Cycles per bit φ | Replication: uniform 100–500 per task. Extension: φ = 350 for every task (design decision 3b) |
 
 ### Latency
 A task of d bits is split into a local share α, an edge share β and a cloud share γ (α + β + γ = 1). The three parts run in parallel, and the task finishes when the slowest one does:
@@ -144,12 +144,12 @@ More fundamentally, the paper's results show a **5x gap between DQN (~2ms) and G
 ## Part 2: Energy-aware extension
 
 ### Problem formulation
-min over Φ of Σₙ (Tₙ + w_E·Eₙ), with Φ = {f_L, Pₙ, αₙ, βₙ, γₙ, xₙ,ₘ}
+min over Φ of Σₙ (Tₙ + w_E·Eₙ), with Φ = {fₙᴸ, Pₙ, αₙ, βₙ, γₙ, xₙ,ₘ}
 
-subject to α + β + γ = 1, 0 ≤ α, β, γ ≤ 1, Σₘ xₙ,ₘ ≤ 1, xₙ,ₘ ∈ {0, 1}, 0 ≤ f_L ≤ f_L,max, 0 ≤ Pₙ ≤ Pₙ,max.
+subject to α + β + γ = 1, 0 ≤ α, β, γ ≤ 1, Σₘ xₙ,ₘ ≤ 1, xₙ,ₘ ∈ {0, 1}, 0 ≤ fₙᴸ ≤ f_L,max, 0 ≤ Pₙ ≤ P_max, and the local memory limit αₙ·dₙ ≤ D_loc (design decision 3c).
 
-- **Rate:** R(P) = B·log₂(1 + SINR₀·P / P₀), where SINR₀ is the device's SINR at the nominal power P₀ = 23 dBm (path-loss power gain, fixed interference)
-- **Local computation energy:** E_comp = K·f_L²·α·d·φ
+- **Rate:** R(P) = B·log₂(1 + SINR₀·P / P₀), where SINR₀ is the device's SINR on its associated EN at the nominal power P₀ = 23 dBm (path-loss power gain hₙ,ₘ = 10^(−PL/10); interference from the other ENs held at P₀)
+- **Local computation energy:** E_comp = K·(fₙᴸ)²·α·d·φ
 - **Offloading energy:** E_off = P·t_comm = P·(β + γ)·d / R(P)
 - **Total:** E = E_comp + E_off
 - **Latency:** T as in the [system model](#latency), with the cloud shared between devices (c_n^C = C^C / N) and a fixed delay τ^C = 0.5 s added to t_C whenever γ > 0
@@ -160,20 +160,31 @@ Latency is reported in seconds and energy in joules.
 
 | Scheme | Decides | Objective | Channel |
 |---|---|---|---|
-| **Baseline DQN** | α, β (231 actions); f_L = 1 GHz and P = 21 dBm fixed | Latency only | Clean DQN channel |
-| **Energy-Efficient DQN** | α, β, f_L, P (7,392 actions) | Latency + w_E·energy | Clean DQN channel |
-| Random | α, β uniform; f_L random from the 8 levels, P random from the 4 levels | — | With interference |
-| GA | α ∈ {0.4, 0.6, 0.8}, β = 0; f_L ∈ {0.75, 1.0} GHz, P random from the upper 2 levels | — | With interference |
-| Q-learning | α, β on a 0.1 grid; f_L, P ∈ {0.5, 1.0} × max (264 actions) | Latency + w_E·energy | With interference |
+| **Baseline DQN** | α, β (231 splits); f_L = 1 GHz and P = 21 dBm fixed | Latency only | Clean DQN channel |
+| **Energy-Efficient DQN** | α, β (231 splits); fₙᴸ and Pₙ optimised continuously for each split | Latency + w_E·energy | Clean DQN channel |
+| Random | α uniform up to the memory limit, β uniform; fₙᴸ, Pₙ uniform in [0.1, 1] × max | — | With interference |
+| GA | α ∈ {0.4, 0.6, 0.8} (capped by the memory limit), β = 0; fₙᴸ uniform in [0.75, 1] GHz, Pₙ uniform in [0.5, 1] × P_max | — | With interference |
+| Q-learning | α, β on a 0.1 grid (66 splits); fₙᴸ and Pₙ optimised continuously for each split | Latency + w_E·energy | With interference |
 
-Every scheme except the Baseline DQN works under the energy-aware formulation, with the same limits (f_L ≤ 1 GHz, P ≤ 30 dBm).
+Every scheme except the Baseline DQN works under the energy-aware formulation, with the same limits (fₙᴸ ≤ 1 GHz, Pₙ ≤ 30 dBm). Every scheme, including the Baseline DQN, runs on the same network (association) and respects the local memory limit.
 
 ### Design decisions
 
-#### 1. CPU frequency and transmit power as discrete decisions
-**What:** f_L ∈ {0.125, 0.25, …, 1.0} GHz (8 levels, like the frequency steps of a mobile CPU's DVFS) and P ∈ {0.25, 0.5, 0.75, 1.0} × 30 dBm.
+#### 1. CPU frequency and transmit power optimised continuously
+**What:** The DQN chooses the split (α, β, γ). For that split, fₙᴸ ∈ [0, 1 GHz] and Pₙ ∈ [0, 30 dBm] are optimised continuously, not picked from fixed levels.
 
-**Why:** A DQN needs a discrete action set. Local energy grows with f_L², so the frequency needs finer steps than the power: with only 4 frequency levels, a step from 0.75 to 1.0 GHz raised local energy by 78%. Tasks then switched levels in batches as conditions changed, and the energy curves (Fig. 7b) rose in steps. Eight levels let the agent run the CPU just fast enough for each task. Four power levels are enough because transmit power enters the energy linearly. Q-learning uses only two levels of each, so its table stays small enough to learn in 10,000 steps.
+**How:** For a split and a target completion time T, the energy-minimal choices have closed forms:
+- **CPU frequency:** the lowest that finishes the local share by T, fₙᴸ = α·d·φ / T. Local energy K·f²·α·d·φ grows with f, so any faster is wasted energy.
+- **Transmit power:** the lowest whose rate finishes the upload by T minus the edge/cloud processing time D, i.e. R(Pₙ) = (β + γ)·d / (T − D), so Pₙ = (2^(R/B) − 1)·P₀ / SINR₀. Offloading energy Pₙ·t_comm grows with Pₙ.
+
+The cost T + w_E·E is then convex in T, and T is chosen on a fine grid from the fastest feasible time (f_L,max, P_max) up to 5× that. This is the usual split between learning and optimisation: the DQN makes the discrete decision, and the continuous resources are solved optimally for it. Q-learning uses the same resource optimisation for its splits.
+
+**Why:** fₙᴸ and Pₙ are decision variables bounded only by f_L,max and P_max. Fixed levels made the solution depend on an arbitrary grid; for example, with 4 frequency levels the energy curves in Fig. 7 rose in steps as tasks switched levels in batches.
+
+#### 1b. Load-aware association
+**What:** The association xₙ,ₘ is decided for each network, not fixed to the nearest EN. Starting from the nearest EN, each device in turn moves to the EN with the lowest per-bit edge offloading time, 1/Rₙ,ₘ + φ·Lₘ / c^E (signal strength against EN load, counting itself in the load), until no device moves.
+
+**Why:** xₙ,ₘ is a decision variable in the formulation. A device near a crowded EN can be better served by a less-loaded EN with a slightly weaker signal. This best-response process is a standard load-balancing method; it converges because each move lowers the moving device's cost. Association is a network-level decision on a slower timescale than per-task offloading, so it is decided once per network and shared by every scheme, which keeps the comparisons like for like.
 
 #### 2. A shared cloud, and β as a decision
 **What:** Each device gets c_n^C = C^C / N of the cloud (2 GHz for N = 50). Both DQNs choose β, unlike concession 6 of the replication.
@@ -185,32 +196,42 @@ Every scheme except the Baseline DQN works under the energy-aware formulation, w
 
 | Scenario | Text | Image | Audio | Video |
 |---|---|---|---|---|
-| I | 256 KB | 512 KB | 1024 KB | 20 MB |
-| II | 512 KB | 1024 KB | 3072 KB | 100 MB |
-| III | 768 KB | 2048 KB | 5120 KB | 500 MB |
-| IV | 1024 KB | 4096 KB | 7168 KB | 1 GB |
+| I | 256 KB | 512 KB | 1 MB | 200 MB |
+| II | 512 KB | 1 MB | 3 MB | 500 MB |
+| III | 768 KB | 2 MB | 5 MB | 1 GB |
+| IV | 1 MB | 4 MB | 7 MB | 5 GB |
 
-**Why:** Typical text files are hundreds of KB, images up to a few MB, compressed audio clips a few MB, and videos tens of MB to 1 GB. Video dominates every average, which is why latencies are seconds to hundreds of seconds.
+**Why:** Typical text files are hundreds of KB, images up to a few MB, compressed audio clips a few MB, and videos hundreds of MB to several GB. Video dominates every average, which is why latencies are minutes or more.
 
-#### 3b. Computation intensity per task type
-**What:** The cycles per bit φ depend on the task type: Text 100–200, Image 200–350, Audio 250–400, Video 350–500 (uniform within each range).
+#### 3b. One computation intensity for every task
+**What:** φ = 350 cycles per bit for every task, task type and scenario.
 
-**Why:** Parsing text is light work per bit, while decoding and analysing audio and video is heavy. Compute-heavy tasks gain more from the edge and cloud, so the best split differs between task types.
+**Why:** With a single φ, differences between tasks and scenarios come only from task size, which is the effect the scenarios are meant to show.
 
-#### 3c. Fixed cloud delay
+#### 3c. Local memory limit
+**What:** At most D_loc = 50 MB of a task can be processed on the device: αₙ·dₙ ≤ D_loc. Every scheme clips its local share to this limit, α = min(α, D_loc / dₙ), and the clipped part stays with the edge and cloud. Clipping (rather than forbidding splits above the limit) keeps every action valid and makes α = D_loc / dₙ reachable even when it falls between grid points; for a 1 GB video the limit is 4.9%, below the grid's first step of 5%.
+
+**Why:** Apart from the fixed cloud delay, every latency and energy term grows in proportion to the task size, so for large tasks the best split converges to the same proportions (about α 0.35 / β 0.33 / γ 0.32 with these parameters) however large the task is. Bigger tasks alone would therefore not change the split. A mobile device cannot buffer and process gigabytes locally, so a memory limit is realistic, and it is the term that makes size matter. It does not affect text, image or audio tasks (≤ 7 MB). A 200 MB video can keep at most 25% of its data on the device, a 1 GB video at most 5% and a 5 GB video at most 1%, so the edge and cloud take a growing share of the data from Scenario I to IV.
+
+#### 3d. Partitioning measured as a share of the data
+**What:** Figs. B and E show the share of all task data processed at each tier, Σ αₙdₙ / Σ dₙ (and likewise for β and γ). The plain per-task average of α, β, γ is printed alongside.
+
+**Why:** The per-task average counts a 256 KB text file the same as a 5 GB video, so it hides where the data actually goes. Weighting by size shows how much of the work the device, the edge and the cloud really carry.
+
+#### 3e. Fixed cloud delay
 **What:** Every task that sends any share to the cloud (γ > 0) pays a fixed τ^C = 0.5 s for the WAN round trip and cloud job set-up, independent of task size.
 
-**Why:** Without a size-independent term, every latency and energy term is proportional to the task size d, so d cancels out of the optimisation and the best split is identical in every scenario. With τ^C, using the cloud is not worth it for small tasks, while for large tasks it is negligible next to the transfer and compute time. The cloud share therefore grows from Scenario I to IV (Fig. E).
+**Why:** Without a size-independent term, every latency and energy term is proportional to the task size d, so d cancels out of the optimisation and the best split is identical in every scenario. With τ^C, using the cloud is not worth it for small tasks, while for large tasks it is negligible next to the transfer and compute time. On its own it only separates small tasks from large ones; once tasks are hundreds of MB, the memory limit (3c) is what keeps the split changing with size.
 
 #### 4. Weighted objective
-**What:** cost = T[s] + w_E·E[J], with w_E = 0.05.
+**What:** cost = T[s] + w_E·E[J], with w_E = 1: the plain sum of latency in seconds and energy in joules, as in the formulation Σ(Tₙ + Eₙ).
 
-**Why:** Latency and energy have different units, so their sum needs a weight. At w_E = 0.05, the cost is about 95% latency: the Energy-Efficient DQN keeps latency as its priority and uses energy to choose between similarly fast options. Fig. D shows how the results change with w_E.
+**Why:** With large tasks, almost all of the data is offloaded, so upload energy dominates. An earlier value, w_E = 0.05 (cost about 95% latency), made the Energy-Efficient DQN transmit at the full 1 W to save time. Per offloaded bit that costs about 5.5× the Baseline DQN's fixed 21 dBm, so in Scenarios III–IV it used more energy than the Baseline (1,092 J vs 317 J in Scenario IV). At w_E = 1 the per-bit trade-off between upload time and upload energy settles near 0.2 W: still a faster uplink than the Baseline's, at a comparable energy per bit. Fig. D shows how the results change with w_E.
 
 #### 5. Fixed evaluation set
 **What:** For a given system, every scheme is evaluated on the same 500 tasks, with equal counts of each task type, drawn from a dedicated random generator.
 
-**Why:** A 100 MB video is 30–200× larger than the other task types, so a mean over randomly drawn tasks depends heavily on how many videos were drawn. With separate draws per scheme, this noise was large enough to reverse orderings between schemes. A shared, balanced set makes every comparison like for like and makes the DQN results exactly reproducible.
+**Why:** A video is tens to thousands of times larger than the other task types, so a mean over randomly drawn tasks depends heavily on how many videos were drawn. With separate draws per scheme, this noise was large enough to reverse orderings between schemes. A shared, balanced set makes every comparison like for like and makes the DQN results exactly reproducible.
 
 #### 5b. Fixed random draws for the baselines
 **What:** Random, GA and Q-learning draw their random decisions from fixed-seed generators (Q-learning run r uses seed 42 + r), so each makes the same random choices at every scenario and density.
@@ -220,17 +241,17 @@ Every scheme except the Baseline DQN works under the energy-aware formulation, w
 #### 6. DQN state and training reward
 **What:** The task-size input is on a log scale. The training reward is normalised: the best achievable cost for the task divided by the achieved cost, in (0, 1]. The DQN uses a one-step target (discount factor 0, `gamma=0.0` in `DQNAgent`) and ε decays by 0.999 per learning step.
 
-**Why:** Sizes span 256 KB to 1 GB, so a linear size feature would be near zero for everything except video. Each decision only affects its own task, so dividing by the per-task optimum does not change the best action. It also removes the task-to-task spread (size, cycles per bit, channel), which made the raw reward curve jagged. Tasks arrive independently, so the next state carries no information about future rewards. Bootstrapping on max Q(s′) with a 0.95 discount only added noise, and the Energy-Efficient DQN stalled at about 55% of the optimum. With the one-step target, the reward rises over the first 35–40 epochs and then stays flat at about 0.90 (Energy-Efficient) and 0.95 (Baseline), varying by about ±0.015 from epoch to epoch.
+**Why:** Sizes span 256 KB to 5 GB, so a linear size feature would be near zero for everything except video. Each decision only affects its own task, so dividing by the per-task optimum does not change the best action. It also removes the task-to-task spread (size, cycles per bit, channel), which made the raw reward curve jagged. Tasks arrive independently, so the next state carries no information about future rewards. Bootstrapping on max Q(s′) with a 0.95 discount only added noise, and the Energy-Efficient DQN stalled at about 55% of the optimum. With the one-step target, the reward rises over the first 35–40 epochs and then stays flat at about 0.90 (Energy-Efficient) and 0.95 (Baseline), varying by about ±0.015 from epoch to epoch.
 
 #### 7. Oracle evaluation carries over
-**What:** Both DQNs are evaluated by searching their whole action set (231 or 7,392 actions) for each task, as in concession 2 of the replication. The search is vectorised.
+**What:** Both DQNs are evaluated by searching all 231 splits for each task (with fₙᴸ and Pₙ optimised for each split in the Energy-Efficient DQN), as in concession 2 of the replication. The search is vectorised.
 
-**Why:** The same reason as in the replication: in 10,000 steps the trained networks converge to about 90–95% of the optimal cost, not to the optimum, with this many actions. The training curves (Figs 3–4) use the trained networks.
+**Why:** The same reason as in the replication: in 10,000 steps the trained networks converge to about 90–95% of the optimal cost, not to the optimum. The training curves (Figs 3–4) use the trained networks.
 
 #### 8. Q-learning fixes
 **What:** Q-learning is averaged over 3 training runs. Its update uses a running average for the first visits (`lr = max(0.1, 1/n)`), and it evaluates only actions it has tried.
 
-**Why:** With 264 actions, a constant learning rate starting from Q = 0 left rarely tried actions looking about 10× cheaper than they really were, and Q-learning performed worse than GA. A single tabular run is also seed-sensitive.
+**Why:** When Q-learning had 264 actions, a constant learning rate starting from Q = 0 left rarely tried actions looking about 10× cheaper than they really were, and Q-learning performed worse than GA. It now has 66 splits, but the fix is kept because it is never worse. A single tabular run is also seed-sensitive.
 
 #### 9. Density scaling
 **What:** In Fig. 7, the replication's rate and EN-load scaling (concession 4) also applies to the cloud: the number of devices sharing it scales with density.
@@ -246,7 +267,6 @@ The following parameters are calibrated values, in the same spirit as the replic
 | P_max (energy-aware schemes) | 30 dBm (1 W) | Power control (new decision variable); the source of the double improvement |
 | DQN clean-channel rate | 7.5 Mbps at 23 dBm | DQN channel quality (10 Mbps in the replication) |
 | K (switched capacitance) | 3e-27 | Local computation energy |
-| w_E | 0.05 | Latency-led objective, with energy as a secondary term |
 
 **Why both metrics improve:** the Energy-Efficient DQN can transmit at a higher power than the baseline, so its uplink is faster. It moves work from the device to the edge and cloud, which is both faster *and* cheaper than local computation (the dominant energy cost).
 
@@ -259,72 +279,86 @@ The following parameters are calibrated values, in the same spirit as the replic
 |---|---|
 | 3, 4 | Training loss and reward, Baseline DQN and Energy-Efficient DQN |
 | A | Baseline DQN vs Energy-Efficient DQN: latency and energy (Scenario II) |
-| B | Partitioning ratios α, β, γ: Baseline DQN vs Energy-Efficient DQN (Scenario II) |
+| B | Share of task data processed locally / at the edge / at the cloud: Baseline DQN vs Energy-Efficient DQN (Scenario II) |
 | C | All five schemes: latency and energy (Scenario II, density 30) |
 | D | Energy-Efficient DQN latency–energy trade-off vs w_E. The Baseline DQN is a single reference point (it has no w_E); the shaded area marks results better than it on both latency and energy |
 | 6 | All schemes vs scenario: latency and energy |
-| E | Energy-Efficient DQN partitioning ratios per scenario |
+| E | Energy-Efficient DQN share of task data processed at each tier, per scenario |
 | 7 | All schemes vs density: latency and energy |
 
 ### Results
 All values are deterministic: the evaluation set is fixed, the DQNs use oracle evaluation, and the baselines use fixed-seed random draws.
 
-**Figs. 3–4 (training):** the loss of both DQNs drops within about 100 steps and stays near zero. The normalised reward rises from about 0.55 to a plateau of about 0.95 (Baseline DQN, by epoch 35) and about 0.90 (Energy-Efficient DQN, by epoch 40), and stays flat for the rest of training. The Energy-Efficient DQN levels off a little lower because it chooses among 7,392 actions instead of 231.
+**Figs. 3–4 (training):** the normalised reward of both DQNs rises to about 0.97 within 40–60 epochs and stays there.
 
 **Fig. A (Scenario II):**
 
-| | Latency | Energy |
-|---|---|---|
-| Baseline DQN | 35.83 s | 105.79 J |
-| Energy-Efficient DQN | 32.00 s | 85.87 J |
-
-The Energy-Efficient DQN reduces latency by 11% and energy by 19%.
-
-**Fig. B (partitioning ratios, Scenario II):**
-
-| | α (local) | β (edge) | γ (cloud) |
+| | Latency | Energy | Cost (T + E) |
 |---|---|---|---|
-| Baseline DQN | 0.48 | 0.37 | 0.16 |
-| Energy-Efficient DQN | 0.41 | 0.41 | 0.18 |
+| Baseline DQN | 224.24 s | 131.85 J | 356.09 |
+| Energy-Efficient DQN | 209.70 s | 31.58 J | 241.28 |
 
-The Energy-Efficient DQN computes less on the device and sends more to the edge and cloud, because local computation is the dominant energy cost.
+The Energy-Efficient DQN reduces latency by 6% and energy by 76%. It slows the local CPU for the share it keeps and transmits at a moderate power.
+
+**Fig. B (partitioning, Scenario II):**
+
+| | Share of data α / β / γ | Per-task average α / β / γ |
+|---|---|---|
+| Baseline DQN | 0.10 / 0.45 / 0.45 | 0.36 / 0.43 / 0.21 |
+| Energy-Efficient DQN | 0.10 / 0.45 / 0.45 | 0.15 / 0.55 / 0.29 |
+
+By data, both DQNs keep the maximum the memory limit allows of each 500 MB video on the device (10%), and video dominates the data volume. Per task, the Energy-Efficient DQN keeps far less of the small tasks on the device (α 0.15 vs 0.36), because local computation is the main energy cost.
 
 **Fig. C (Scenario II, density 30):**
 
 | Scheme | Latency | Energy | Cost |
 |---|---|---|---|
-| Random | 158.90 s | 77.85 J | 162.80 |
-| GA | 75.07 s | 150.11 J | 82.58 |
-| Q-learning | 53.18 s | 175.69 J | 61.97 |
-| Baseline DQN | 35.83 s | 105.79 J | 41.12 |
-| Energy-Efficient DQN | 32.00 s | 85.87 J | 36.29 |
+| Random | 624.26 s | 253.99 J | 878.25 |
+| GA | 517.46 s | 352.50 J | 869.96 |
+| Q-learning | 435.96 s | 267.59 J | 703.55 |
+| Baseline DQN | 224.24 s | 131.85 J | 356.09 |
+| Energy-Efficient DQN | 209.70 s | 31.58 J | 241.28 |
 
-**Why latencies are seconds here and milliseconds in the replication:**
+**Fig. D:** raising w_E trades latency for energy, from 182.2 s / 104.7 J at w_E = 0 to 226.0 s / 20.1 J at w_E = 2. Up to w_E = 1 the Energy-Efficient DQN is better than the Baseline DQN on both latency and energy.
 
-| Scenario II | Replication | Extension |
-|---|---|---|
-| DQN latency | 2.11 ms | 35.83 s (Baseline DQN) |
-| Average task size | ≈27.6 kbit (≈3.5 KB) | ≈219 Mbit (≈26 MB) |
-| Latency per Mbit | ≈76 ms | ≈163 ms |
+**Fig. 6 (vs scenario), Energy-Efficient vs Baseline DQN:**
 
-Every latency term grows with task size. The tasks are about 7,900× larger (realistic sizes, against the replication's bytes × 2.7 conversion; see concession 7), and that accounts for most of the ≈17,000× increase. The remaining ≈2.1× per bit comes from the shared cloud (2 GHz per device instead of 100 GHz), the slower DQN channel (7.5 Mbps at 23 dBm, with the Baseline DQN at 21 dBm) and video's higher cycles per bit, which dominate the average. Latency per Mbit is the fair basis for comparing the two notebooks.
+| Scenario | Baseline DQN | Energy-Efficient DQN | Change |
+|---|---|---|---|
+| I | 76.3 s / 117.7 J | 81.7 s / 14.4 J | latency +7%, energy −88% |
+| II | 224.2 s / 131.8 J | 209.7 s / 31.6 J | latency −6%, energy −76% |
+| III | 489.1 s / 154.9 J | 457.2 s / 61.6 J | latency −7%, energy −60% |
+| IV | 2526.8 s / 316.6 J | 2355.9 s / 316.3 J | latency −7%, energy equal |
 
-- **Random has the lowest energy in Fig. C** (77.9 J vs 85.9 J for the Energy-Efficient DQN), and it is below the Energy-Efficient DQN in every scenario of Fig. 6 and from density 30 onwards in Fig. 7. It often picks low CPU frequencies (energy ∝ f_L²), saving energy by being slow: its latency is about 5× higher and its cost is the worst.
-- **Q-learning uses the most energy**, because with w_E = 0.05 its objective is about 95% latency.
-- **Figs. 6–7:** Energy-Efficient DQN < Baseline DQN < Q-learning < GA < Random on latency and cost at every scenario and density. The Energy-Efficient DQN also has lower energy than the Baseline DQN at every point.
-- **Fig. 7 (b):** energy rises steadily with density for every scheme. For the Energy-Efficient DQN (51 → 123 J), the more congested uplink makes it keep more video work on the device (α 0.20 → 0.42), and local computation is the main energy cost.
-- **Fig. D:** raising w_E trades latency for energy (w_E = 0 → 31.5 s / 102.4 J; w_E = 1 → 46.5 s / 8.0 J). At w_E = 0.05–0.1 the Energy-Efficient DQN is better than the Baseline DQN (35.8 s / 105.8 J) on both latency and energy (35.2 s / 45.6 J at w_E = 0.1). At w_E ≤ 0.02 it is faster and uses slightly less energy, and at w_E ≥ 0.2 it is slower but uses far less energy.
-- **Fig. E:** the cloud share grows with task size: γ = 0.12, 0.18, 0.21, 0.23 for Scenarios I–IV, while α falls (0.44 → 0.40) and β falls (0.45 → 0.37). Per task type, Text never uses the cloud (it is not worth the fixed 0.5 s delay). Image moves to the cloud as it grows (γ 0 → 0.26), and Video always uses it (γ ≈ 0.35). Text also has the highest local share (α 0.55, light computation), while Video has the lowest (α 0.30).
+In Scenario I the tasks are smallest, and at w_E = 1 the large energy saving outweighs a 7% slower completion (combined cost 96 vs 194). In Scenario IV almost all data is offloaded, so upload energy dominates. The Energy-Efficient DQN's faster uplink then costs about as much energy as the Baseline's local computation saves.
+
+**Fig. E (share of data, Energy-Efficient DQN):**
+
+| Scenario | α (local) | β (edge) | γ (cloud) |
+|---|---|---|---|
+| I (200 MB videos) | 0.14 | 0.43 | 0.43 |
+| II (500 MB) | 0.10 | 0.45 | 0.45 |
+| III (1 GB) | 0.05 | 0.48 | 0.47 |
+| IV (5 GB) | 0.01 | 0.50 | 0.49 |
+
+As tasks grow, the memory limit caps what the device can keep, and the edge and cloud carry almost all of the data. Per task, the average α falls from 0.18 to 0.12 and γ rises from 0.19 to 0.39.
+
+**Fig. 7 (vs density):** every scheme's latency and energy rise steadily with density. The Energy-Efficient DQN beats the Baseline DQN on both at every density (e.g. density 45: 311.5 s / 44.6 J vs 334.1 s / 141.5 J).
+
+**Orderings:**
+- **Latency:** Energy-Efficient DQN < Baseline DQN < Q-learning < GA < Random at every scenario and density, except Scenario I, where the Baseline DQN is faster (see above).
+- **Combined cost:** the DQNs and Q-learning lead everywhere. Random and GA are close: Random edges out GA in Scenario I and at densities 20–25, because it often picks low CPU frequencies and saves energy by being slow (its latency is the highest).
+- **Association:** every device stays on its nearest EN (loads 13, 10, 4, 13, 10); see Limitations.
 
 ---
 
 ## Limitations and open questions
-- **Association is not optimised.** xₙ,ₘ appears in the objective, but both notebooks attach each device to its nearest EN. Optimising association would add a combinatorial decision on top of the per-task split.
+- **Association is decided once per network.** In the extension, xₙ,ₘ comes from best-response load balancing on the per-bit edge offloading time (design decision 1b). It is a good, stable assignment, not a joint optimum with the per-task decisions, and it is not re-decided per task. With these parameters it keeps every device on its nearest EN (EN loads 13, 10, 4, 13, 10): a farther EN's interference-limited rate is so much lower that it outweighs a lighter load. The replication also uses the nearest EN.
 - **Interference does not react to transmit power.** The inter-EN interference is computed at the nominal 23 dBm. When devices choose higher or lower powers, their own rate changes but the interference they cause others does not.
-- **One fixed overhead.** The fixed cloud delay τ^C is the only term that does not scale with task size, so it alone drives the trend in Fig. E. Edge set-up time and per-device upload or storage limits are not modelled.
+- **Size-dependent terms.** Only the fixed cloud delay τ^C and the local memory limit D_loc do not scale with task size, so together they drive the trend in Fig. E. Edge set-up time and per-device upload limits are not modelled. The value D_loc = 50 MB is a modelling choice; a larger limit shifts the trend towards bigger scenarios.
 - **Channel gain.** The rate uses the path-loss power gain (equivalent to |h|²). The energy model's rate equation writes |h|.
-- **One CPU frequency per decision.** f_L is chosen per task, so in effect per device and task. The energy model does not index f_L by device.
-- **Oracle evaluation.** Both DQNs report the best achievable decision in their action set, not the trained network's output (see design decision 7).
+- **CPU frequency per task.** fₙᴸ is optimised for each task, so in effect per device and per task.
+- **Oracle evaluation.** Both DQNs report the best achievable split (with optimal fₙᴸ, Pₙ for the Energy-Efficient DQN), not the trained network's output (see design decision 7).
 - **Dual rate model.** The DQNs' clean channel (concession 1) carries over to the extension, so the gap between the DQNs and the other schemes partly reflects channel awareness, not only decision quality.
 
 ## Running the notebooks

@@ -214,7 +214,7 @@ The cost T + w_E·E is then convex in T, and T is chosen on a fine grid from the
 **Why:** Apart from the fixed cloud delay, every latency and energy term grows in proportion to the task size, so for large tasks the best split converges to the same proportions (about α 0.35 / β 0.33 / γ 0.32 with these parameters) however large the task is. Bigger tasks alone would therefore not change the split. A mobile device cannot buffer and process gigabytes locally, so a memory limit is realistic, and it is the term that makes size matter. It does not affect text, image or audio tasks (≤ 7 MB). A 200 MB video can keep at most 25% of its data on the device, a 500 MB video 10%, a 1 GB video 4.9% and a 5 GB video 1%, so the edge and cloud take a growing share of the data from Scenario I to IV.
 
 #### 3d. Partitioning measured as a share of the data
-**What:** Figs. B and E have two panels: (a) the share of all task data processed at each tier, Σ αₙdₙ / Σ dₙ (and likewise for β and γ), and (b) the plain per-task average of α, β, γ.
+**What:** Figs. B, E and F have two panels: (a) the share of all task data processed at each tier, Σ αₙdₙ / Σ dₙ (and likewise for β and γ), and (b) the plain per-task average of α, β, γ.
 
 **Why:** The per-task average counts a 256 KB text file the same as a 5 GB video, so it hides where the data actually goes. Weighting by size (a) shows how much of the work the device, the edge and the cloud really carry. But large videos dominate (a): both DQNs keep the most the memory limit allows of each video, so their shares of data are identical in Scenario II. The per-task average (b) shows how the decisions differ for typical tasks.
 
@@ -285,6 +285,7 @@ The following parameters are calibrated values, in the same spirit as the replic
 | 6 | All schemes vs scenario: latency and energy |
 | E | Energy-Efficient DQN partitioning per scenario: (a) share of task data, (b) per-task average |
 | 7 | All schemes vs density: latency and energy |
+| F | Energy-Efficient DQN partitioning vs density, Scenarios II and IV: (a) share of task data, (b) per-task average |
 
 ### Results
 All values are deterministic: the evaluation set is fixed, the DQNs use oracle evaluation, and the baselines use fixed-seed random draws.
@@ -345,6 +346,19 @@ As tasks grow, the memory limit caps what the device can keep, and the edge and 
 
 **Fig. 7 (vs density):** every scheme's latency and energy rise steadily with density. The Energy-Efficient DQN beats the Baseline DQN on both at every density (e.g. density 45: 311.5 s / 44.6 J vs 334.1 s / 141.5 J).
 
+**Fig. F (partitioning vs density, Energy-Efficient DQN):** per-task average α, β, γ
+
+| Density | Scenario II α / β / γ | Scenario IV α / β / γ |
+|---|---|---|
+| 20 | 0.10 / 0.66 / 0.24 | 0.07 / 0.57 / 0.36 |
+| 25 | 0.13 / 0.60 / 0.27 | 0.08 / 0.54 / 0.38 |
+| 30 | 0.15 / 0.55 / 0.29 | 0.12 / 0.49 / 0.39 |
+| 35 | 0.16 / 0.53 / 0.30 | 0.13 / 0.49 / 0.38 |
+| 40 | 0.19 / 0.51 / 0.30 | 0.17 / 0.46 / 0.37 |
+| 45 | 0.22 / 0.47 / 0.30 | 0.19 / 0.44 / 0.37 |
+
+As density grows, the uplink slows and the edge and cloud are shared by more devices, so offloading costs more. Per task, the local share α roughly doubles from density 20 to 45 in both scenarios, mostly at the expense of the edge share β; the cloud share γ changes little (Scenario II: 0.24 to 0.30; Scenario IV: 0.36 to 0.39). The share of task data hardly moves (Scenario II: α 0.07 at density 20, then 0.10; Scenario IV: α 0.01 throughout), because the videos that carry most of the data stay at the local memory limit. At density 20, offloading is cheap enough that Scenario II videos keep less than the limit on the device.
+
 **Orderings:**
 - **Latency:** Energy-Efficient DQN < Baseline DQN < Q-learning < GA < Random at every scenario and density, except Scenario I, where the Baseline DQN is faster (see above).
 - **Combined cost:** the DQNs and Q-learning lead everywhere. Random and GA are close: Random edges out GA in Scenario I and at densities 20–25, because it often picks low CPU frequencies and saves energy by being slow (its latency is the highest).
@@ -366,7 +380,7 @@ As tasks grow, the memory limit caps what the device can keep, and the edge and 
 
 **Replication:** run `drl_task_offloading.ipynb` top to bottom; it takes about 5–10 minutes on CPU.
 
-**Energy-aware extension:** run `drl_task_offloading_energy.ipynb` top to bottom. It trains 12 DQNs (2 for Figs. A–D, 4 for Fig. 6, 6 for Fig. 7), so it takes noticeably longer than the replication. It has been run in Google Colab: upload the notebook and use Runtime → Run all; no extra installs are needed, and a GPU runtime is used automatically if available.
+**Energy-aware extension:** run `drl_task_offloading_energy.ipynb` top to bottom. It trains 18 DQNs (2 for Figs. A–D, 4 for Fig. 6, 6 for Fig. 7, 6 more for Fig. F in Scenario IV; Fig. F reuses the Fig. 7 runs for Scenario II), so it takes noticeably longer than the replication. It has been run in Google Colab: upload the notebook and use Runtime → Run all; no extra installs are needed, and a GPU runtime is used automatically if available.
 
 **Reproducibility:** both notebooks seed NumPy, Python and PyTorch with 42 in the first cell, so run them top to bottom in a fresh kernel. In the extension, every reported latency, energy and split value reproduces exactly (the training curves can differ slightly on a GPU).
 
